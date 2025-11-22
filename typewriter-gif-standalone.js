@@ -19,6 +19,12 @@ const prefixColorInput = document.getElementById('prefixColor');
 const suffixColorInput = document.getElementById('suffixColor');
 const typingSpeedInput = document.getElementById('typingSpeed');
 const suffixDelayInput = document.getElementById('suffixDelay');
+const backgroundImageInput = document.getElementById('backgroundImage');
+const clearImageBtn = document.getElementById('clearImageBtn');
+const backgroundAlignSelect = document.getElementById('backgroundAlign');
+const transparentBackgroundCheckbox = document.getElementById('transparentBackground');
+const matteColorInput = document.getElementById('matteColor');
+const matteColorContainer = document.getElementById('matteColorContainer');
 
 let typingSpeed = typingSpeedInput.value;
 let suffixDelay = suffixDelayInput.value;
@@ -31,9 +37,9 @@ let isCapturing = false;
 let animationTimeout;
 
 const googleFonts = [
-    "Libre Franklin", "Open Sans", "Lato", "Montserrat", "Raleway", "Poppins", "Oswald", "Merriweather", 
-    "Playfair Display", "Ubuntu", "Roboto Condensed", "Roboto Slab", "Noto Sans", "PT Sans", 
-    "Source Sans Pro", "Slabo 27px", "Quicksand", "Nunito", "Titillium Web", "Rubik"
+  "Libre Franklin", "Open Sans", "Lato", "Montserrat", "Raleway", "Poppins", "Oswald", "Merriweather",
+  "Playfair Display", "Ubuntu", "Roboto Condensed", "Roboto Slab", "Noto Sans", "PT Sans",
+  "Source Sans Pro", "Slabo 27px", "Quicksand", "Nunito", "Titillium Web", "Rubik"
 ];
 
 function reloadPage() {
@@ -43,13 +49,13 @@ function reloadPage() {
 async function preloadFonts() {
   await WebFont.load({
     google: {
-      families:  googleFonts.map(font => `${font}`) // Adjust weights as needed
+      families: googleFonts.map(font => `${font}`) // Adjust weights as needed
     },
-    active: function() {
+    active: function () {
       // console.log("Fonts are active");
       // Update the UI or notify users that fonts are ready
     },
-    inactive: function() {
+    inactive: function () {
       console.log("Some fonts failed to load");
     }
   });
@@ -60,11 +66,11 @@ async function loadAndApplyFont(fontFamily) {
     google: {
       families: [fontFamily]
     },
-    active: function() {
+    active: function () {
       // Font has finished loading
       document.getElementById('typewriterText').style.fontFamily = `'${fontFamily}', sans-serif`;
     },
-    inactive: function() {
+    inactive: function () {
       console.log(`Failed to load font: ${fontFamily}`);
     }
   });
@@ -81,6 +87,34 @@ async function populateFontDropdown() {
   });
 }
 
+function handleBackgroundImage(e) {
+  const file = e.target.files[0];
+  if (file) {
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      typewriterElement.style.backgroundImage = `url(${e.target.result})`;
+      typewriterElement.style.backgroundSize = 'cover';
+      typewriterElement.style.backgroundPosition = backgroundAlignSelect.value;
+
+      // Auto-uncheck transparent background when image is selected
+      if (transparentBackgroundCheckbox.checked) {
+        transparentBackgroundCheckbox.checked = false;
+        updateTypewriterStyle();
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+}
+
+function handleBackgroundAlign() {
+  typewriterElement.style.backgroundPosition = backgroundAlignSelect.value;
+}
+
+function clearBackgroundImage() {
+  typewriterElement.style.backgroundImage = '';
+  backgroundImageInput.value = '';
+}
+
 function updateTypewriterStyle() {
   const fontFamily = document.getElementById('fontFamily').value;
   textElement.style.fontSize = `${fontSizeInput.value}px`;
@@ -88,7 +122,17 @@ function updateTypewriterStyle() {
   textElement.style.fontWeight = (fontBoldCheckbox.checked ? 'bold' : 'normal');
   textElement.style.lineHeight = 1.0;
 
-  typewriterElement.style.backgroundColor = backgroundColorInput.value;
+  if (transparentBackgroundCheckbox.checked) {
+    // Mutual exclusivity: Clear background image if transparency is enabled
+    if (typewriterElement.style.backgroundImage) {
+      clearBackgroundImage();
+    }
+    typewriterElement.style.backgroundColor = matteColorInput.value;
+    matteColorContainer.classList.remove('hidden');
+  } else {
+    typewriterElement.style.backgroundColor = backgroundColorInput.value;
+    matteColorContainer.classList.add('hidden');
+  }
 
   // Apply prefix and suffix colors
   applyColors();
@@ -157,7 +201,7 @@ function computeMaxHeight() {
     currentSuffix = checkSuffix;
     applyColors();
     maxHeight = Math.max(maxHeight, textElement.clientHeight);
-  }    
+  }
   return maxHeight;
 }
 
@@ -189,12 +233,19 @@ async function captureGIF() {
     const gifHeight = parseInt(computedMaxHeight * devicePixelScale);
     const loopsForever = document.getElementById('loopsForever').value;
     const repeats = loopsForeverCheckbox.checked ? 0 : -1;
+
+    // Use matte color as chroma key for transparency
+    const TRANSPARENCY_KEY_COLOR = matteColorInput.value;
+    // Ensure we have a valid hex color for parsing
+    const transparentOptionNumber = transparentBackgroundCheckbox.checked ? parseInt(TRANSPARENCY_KEY_COLOR.replace('#', ''), 16) : null;
+
     const gif = new GIF({
       repeat: repeats,
       workers: 2,
       quality: 1,
       width: gifWidth,
       height: gifHeight,
+      transparent: transparentOptionNumber,
       workerScript: './gif.worker.js'
     });
 
@@ -209,14 +260,14 @@ async function captureGIF() {
         if (!isCapturing) break;
         currentSuffix = currentSuffixText.slice(0, i);
         applyColors();
-        const canvas = await html2canvas(typewriterElement, { 
-          backgroundColor: '#ff0000',
+        const canvas = await html2canvas(typewriterElement, {
+          backgroundColor: transparentBackgroundCheckbox.checked ? matteColorInput.value : backgroundColorInput.value,
           logging: false,
         });
         if (i === currentSuffixText.length) {
-          gif.addFrame(canvas, {delay: suffixDelay, copy: true});
+          gif.addFrame(canvas, { delay: suffixDelay, copy: true });
         } else {
-          gif.addFrame(canvas, {delay: typingSpeed, copy: true});
+          gif.addFrame(canvas, { delay: typingSpeed, copy: true });
         }
         log(`Capturing frame: ${prefix}${currentSuffix}`);
       }
@@ -230,10 +281,10 @@ async function captureGIF() {
         log(`Render progress: ${Math.round(progress * 100)}%`);
       });
 
-      gif.on('finished', function(blob) {
+      gif.on('finished', function (blob) {
         log('Your GIF is ready. Click "Download the GIF", below, to use this GIF in your project.');
         const url = URL.createObjectURL(blob);
-        gifResult.onload = function() {
+        gifResult.onload = function () {
           //statusElement.textContent = 'GIF captured successfully!';
           gifResult.style.display = 'block';
           downloadLink.href = url;
@@ -242,7 +293,7 @@ async function captureGIF() {
           //log('GIF displayed and download link created');
           animatePreview();
         };
-        gifResult.onerror = function() {
+        gifResult.onerror = function () {
           handleError('Error loading GIF');
         };
         gifResult.src = url;
@@ -297,8 +348,13 @@ prefixColorInput.addEventListener('input', updateTypewriterStyle);
 suffixColorInput.addEventListener('input', updateTypewriterStyle);
 typingSpeedInput.addEventListener('input', updateText);
 suffixDelayInput.addEventListener('input', updateText);
+backgroundImageInput.addEventListener('change', handleBackgroundImage);
+clearImageBtn.addEventListener('click', clearBackgroundImage);
+backgroundAlignSelect.addEventListener('change', handleBackgroundAlign);
+transparentBackgroundCheckbox.addEventListener('change', updateTypewriterStyle);
+matteColorInput.addEventListener('input', updateTypewriterStyle);
 
-document.getElementById('fontFamily').addEventListener('change', function() {
+document.getElementById('fontFamily').addEventListener('change', function () {
   loadAndApplyFont(this.value);
 });
 
