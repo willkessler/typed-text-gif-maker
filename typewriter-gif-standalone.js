@@ -26,6 +26,10 @@ const transparentBackgroundCheckbox = document.getElementById('transparentBackgr
 const matteColorInput = document.getElementById('matteColor');
 const matteColorContainer = document.getElementById('matteColorContainer');
 
+// Use a fixed "magic" chroma-key color for transparency in the GIF
+const CHROMA_KEY_HEX = '#ff00ff';      // bright magenta, avoid using it in real content
+const CHROMA_KEY_INT = 0xff00ff;       // numeric form for gif.js
+
 let typingSpeed = typingSpeedInput.value;
 let suffixDelay = suffixDelayInput.value;
 
@@ -226,18 +230,24 @@ async function captureGIF() {
   const computedMaxHeight = computeMaxHeight();
   typewriterElement.style.minHeight = `${computedMaxHeight}px`;
 
+  const useTransparency = transparentBackgroundCheckbox.checked;
+  // Save the original background so we can restore it later
+  const originalBgColor = typewriterElement.style.backgroundColor;
+
+  // If we want a transparent GIF, we must NOT let the element paint its own background.
+  // We'll let html2canvas fill the background with CHROMA_KEY_HEX instead.
+  if (useTransparency) {
+    typewriterElement.style.backgroundColor = 'transparent';
+  }
+
   try {
     log('Initializing GIF encoder');
     const devicePixelScale = window.devicePixelRatio;
     const gifWidth = parseInt(typewriterElement.offsetWidth * devicePixelScale);
     const gifHeight = parseInt(computedMaxHeight * devicePixelScale);
-    const loopsForever = document.getElementById('loopsForever').value;
     const repeats = loopsForeverCheckbox.checked ? 0 : -1;
 
-    // Use matte color as chroma key for transparency
-    const TRANSPARENCY_KEY_COLOR = matteColorInput.value;
-    // Ensure we have a valid hex color for parsing
-    const transparentOptionNumber = transparentBackgroundCheckbox.checked ? parseInt(TRANSPARENCY_KEY_COLOR.replace('#', ''), 16) : null;
+    const transparentOptionNumber = useTransparency ? CHROMA_KEY_INT : null;
 
     const gif = new GIF({
       repeat: repeats,
@@ -245,10 +255,19 @@ async function captureGIF() {
       quality: 1,
       width: gifWidth,
       height: gifHeight,
+      // Tell gif.js which color should be transparent
       transparent: transparentOptionNumber,
+      // Background index (used by dispose: 2). Use the SAME color as the chroma key.
+      background: useTransparency ? CHROMA_KEY_INT : backgroundColorInput.value,
       workerScript: './gif.worker.js'
     });
 
+    console.log('GIF Options:', {
+      transparent: transparentOptionNumber,
+      matteColor: matteColorInput.value
+    });
+
+    const disposeMode = 2;
     const delayFrames = Math.round(suffixDelay / typingSpeed);
 
     for (let cycle = 0; cycle < suffixes.length; cycle++) {
@@ -260,24 +279,35 @@ async function captureGIF() {
         if (!isCapturing) break;
         currentSuffix = currentSuffixText.slice(0, i);
         applyColors();
+
+        // IMPORTANT: backgroundColor here is the chroma key, not the matte color.
         const canvas = await html2canvas(typewriterElement, {
-          backgroundColor: transparentBackgroundCheckbox.checked ? matteColorInput.value : backgroundColorInput.value,
+          backgroundColor: useTransparency
+            ? CHROMA_KEY_HEX   // solid magenta fill behind the transparent element
+            : backgroundColorInput.value,
           logging: false,
         });
+
         if (i === currentSuffixText.length) {
-          gif.addFrame(canvas, { delay: suffixDelay, copy: true });
+          gif.addFrame(canvas, {
+            delay: suffixDelay,
+            copy: true,
+            dispose: disposeMode
+          });
         } else {
-          gif.addFrame(canvas, { delay: typingSpeed, copy: true });
+          gif.addFrame(canvas, {
+            delay: typingSpeed,
+            copy: true,
+            dispose: disposeMode
+          });
         }
         log(`Capturing frame: ${prefix}${currentSuffix}`);
       }
     }
 
     if (isCapturing) {
-      //statusElement.textContent = 'Rendering GIF...';
       log('Starting GIF rendering');
       gif.on('progress', progress => {
-        //statusElement.textContent = `Rendering GIF: ${Math.round(progress * 100)}%`;
         log(`Render progress: ${Math.round(progress * 100)}%`);
       });
 
@@ -285,12 +315,10 @@ async function captureGIF() {
         log('Your GIF is ready. Click "Download the GIF", below, to use this GIF in your project.');
         const url = URL.createObjectURL(blob);
         gifResult.onload = function () {
-          //statusElement.textContent = 'GIF captured successfully!';
           gifResult.style.display = 'block';
           downloadLink.href = url;
           downloadLink.download = 'typewriter.gif';
           downloadLink.style.display = 'block';
-          //log('GIF displayed and download link created');
           animatePreview();
         };
         gifResult.onerror = function () {
@@ -302,11 +330,148 @@ async function captureGIF() {
       log('Calling gif.render()');
       gif.render();
       textElement.style.transform = 'translate(0px,0px)';
-
     }
   } catch (error) {
     handleError('Error during GIF capture: ' + error.message);
   } finally {
+    // Restore preview background, regardless of success/failure
+    if (useTransparency) {
+      typewriterElement.style.backgroundColor = originalBgColor;
+    }
+    updateText();
+    resetCaptureState();
+  }
+}
+
+async function captureGIF() {
+  if (isCapturing) {
+    log('Capture already in progress, cancelling');
+    resetCaptureState();
+    return;
+  }
+
+  updateTypewriterStyle(); // make sure to call this before we start capturing
+  isCapturing = true;
+
+  const transformAmount = parseInt(fontSizeInput.value) / -2.0;
+  textElement.style.transform = `translate(0px,${transformAmount}px)`;
+  captureBtn.textContent = 'Capturing, please wait... (click to cancel)';
+  errorElement.textContent = '';
+  logElement.innerHTML = '';
+  gifResult.style.display = 'none';
+  downloadLink.style.display = 'none';
+
+  const computedMaxHeight = computeMaxHeight();
+  typewriterElement.style.minHeight = `${computedMaxHeight}px`;
+
+  const useTransparency = transparentBackgroundCheckbox.checked;
+  // Save the original background so we can restore it later
+  const originalBgColor = typewriterElement.style.backgroundColor;
+
+  // If we want a transparent GIF, we must NOT let the element paint its own background.
+  // We'll let html2canvas fill the background with CHROMA_KEY_HEX instead.
+  if (useTransparency) {
+    typewriterElement.style.backgroundColor = 'transparent';
+  }
+
+  try {
+    log('Initializing GIF encoder');
+    const devicePixelScale = window.devicePixelRatio;
+    const gifWidth = parseInt(typewriterElement.offsetWidth * devicePixelScale);
+    const gifHeight = parseInt(computedMaxHeight * devicePixelScale);
+    const repeats = loopsForeverCheckbox.checked ? 0 : -1;
+
+    const transparentOptionNumber = useTransparency ? CHROMA_KEY_INT : null;
+
+    const gif = new GIF({
+      repeat: repeats,
+      workers: 2,
+      quality: 1,
+      width: gifWidth,
+      height: gifHeight,
+      // Tell gif.js which color should be transparent
+      transparent: transparentOptionNumber,
+      // Background index (used by dispose: 2). Use the SAME color as the chroma key.
+      background: useTransparency ? CHROMA_KEY_INT : backgroundColorInput.value,
+      workerScript: './gif.worker.js'
+    });
+
+    console.log('GIF Options:', {
+      transparent: transparentOptionNumber,
+      matteColor: matteColorInput.value
+    });
+
+    const disposeMode = 2;
+    const delayFrames = Math.round(suffixDelay / typingSpeed);
+
+    for (let cycle = 0; cycle < suffixes.length; cycle++) {
+      const currentSuffixText = suffixes[cycle % suffixes.length];
+      currentSuffix = '';
+
+      // Type out the suffix
+      for (let i = 0; i <= currentSuffixText.length; i++) {
+        if (!isCapturing) break;
+        currentSuffix = currentSuffixText.slice(0, i);
+        applyColors();
+
+        // IMPORTANT: backgroundColor here is the chroma key, not the matte color.
+        const canvas = await html2canvas(typewriterElement, {
+          backgroundColor: useTransparency
+            ? CHROMA_KEY_HEX   // solid magenta fill behind the transparent element
+            : backgroundColorInput.value,
+          logging: false,
+        });
+
+        if (i === currentSuffixText.length) {
+          gif.addFrame(canvas, {
+            delay: suffixDelay,
+            copy: true,
+            dispose: disposeMode
+          });
+        } else {
+          gif.addFrame(canvas, {
+            delay: typingSpeed,
+            copy: true,
+            dispose: disposeMode
+          });
+        }
+        log(`Capturing frame: ${prefix}${currentSuffix}`);
+      }
+    }
+
+    if (isCapturing) {
+      log('Starting GIF rendering');
+      gif.on('progress', progress => {
+        log(`Render progress: ${Math.round(progress * 100)}%`);
+      });
+
+      gif.on('finished', function (blob) {
+        log('Your GIF is ready. Click "Download the GIF", below, to use this GIF in your project.');
+        const url = URL.createObjectURL(blob);
+        gifResult.onload = function () {
+          gifResult.style.display = 'block';
+          downloadLink.href = url;
+          downloadLink.download = 'typewriter.gif';
+          downloadLink.style.display = 'block';
+          animatePreview();
+        };
+        gifResult.onerror = function () {
+          handleError('Error loading GIF');
+        };
+        gifResult.src = url;
+      });
+
+      log('Calling gif.render()');
+      gif.render();
+      textElement.style.transform = 'translate(0px,0px)';
+    }
+  } catch (error) {
+    handleError('Error during GIF capture: ' + error.message);
+  } finally {
+    // Restore preview background, regardless of success/failure
+    if (useTransparency) {
+      typewriterElement.style.backgroundColor = originalBgColor;
+    }
     updateText();
     resetCaptureState();
   }
